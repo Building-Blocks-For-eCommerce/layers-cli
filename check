@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export GOWORK=off
+test -z "$(gofmt -l ./*.go)"
+go mod tidy -diff
+go vet ./...
+go test -race ./...
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+go build -trimpath -o "$tmp/layers" .
+export PATH="$tmp:$PATH"
+cd "$tmp"
+layers init example
+cd example
+npm ci --ignore-scripts --no-audit --no-fund
+npm run typecheck
+npm run example
+npm test
+layers doctor
+layers functions check
+layers functions build
+echo 'const invalid: number = "bad"' >> extensions/title/index.ts
+if layers functions check; then exit 1; fi
+layers generate function second
+layers functions check --code second
+# An invalid extension must fail the aggregate while still checking its siblings.
+if layers functions check --all --json > results.json; then exit 1; fi
+node -e 'const rows = require("./results.json"); if (rows.length !== 2 || !rows.some(r => r.code === "second" && r.passed) || !rows.some(r => r.code === "title" && !r.passed)) process.exit(1)'
+layers functions benchmark --code second --iterations 3
+for shell in zsh bash fish powershell; do
+  layers completion "$shell" > "$tmp/$shell"
+  test -s "$tmp/$shell"
+done
