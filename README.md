@@ -2,6 +2,8 @@
 
 Build, test and manage versioned Layers Functions. Start locally with synthetic fixtures, then sign in to test real products and stage a version for review.
 
+[Quickstart](https://docs.uselayers.com/developers/functions/quickstart) · [Authoring and types](https://docs.uselayers.com/developers/functions/authoring) · [Testing](https://docs.uselayers.com/developers/functions/testing) · [Stores](https://docs.uselayers.com/developers/functions/stores) · [Releases](https://docs.uselayers.com/developers/functions/releases) · [CI](https://docs.uselayers.com/developers/functions/ci) · [Commands](https://docs.uselayers.com/developers/functions/commands)
+
 ## Install with Homebrew
 
 Use Git and Node.js with npm for local projects. Install the CLI from the [Layers tap](https://github.com/Building-Blocks-For-eCommerce/homebrew-tap).
@@ -38,6 +40,16 @@ See the [starter guide](starter/README.md) for examples, schema generation, test
 ## Connect a store
 
 Run `layers login --store your-store` and select the stores to connect in your browser. Grant Manage access only where you need source or deployments. The browser returns to a loopback address on this computer. Use `layers status`, `layers stores` and `layers logout` to manage the session. Keep tokens, downloaded schemas and real product data out of Git.
+
+## Find help from the terminal
+
+Use `layers functions COMMAND --help` for flags and examples. In builds from this branch, `layers docs` prints the quickstart URL without opening a browser. Use `layers docs --help` for all topics.
+
+```sh
+layers docs testing
+layers docs releases
+layers functions check --help
+```
 
 ## Contribute
 

@@ -2,6 +2,8 @@
 
 Turn a product title like `"  Cotton tee  "` into `"COTTON TEE"`. A missing title returns an empty string. The starter includes examples for one product, a batch and a missing value.
 
+[Install the CLI](https://docs.uselayers.com/developers/functions/quickstart) · [Write a second extension](https://docs.uselayers.com/developers/functions/authoring) · [Test with products](https://docs.uselayers.com/developers/functions/testing) · [Import live code](https://docs.uselayers.com/developers/functions/stores#pull-a-live-function) · [Release safely](https://docs.uselayers.com/developers/functions/releases) · [Set up CI](https://docs.uselayers.com/developers/functions/ci)
+
 ## Run it with Node.js
 
 Use Node.js 22 and npm. From a trusted checkout, run these commands. No store, CLI or API credentials are needed.
@@ -31,7 +33,7 @@ layers functions dev --code title
 
 Work in `extensions/title`. Set `type = "calculated_attribute"` and `code = "title"` in `layers.function.toml`. The type selects the Function contract. For a new attribute, the code becomes `calculated.title`. Edit `input.graphql` to select product fields, `schema.json` to describe the result and `index.ts` to implement the synchronous named export `main`. Keep imports local. The hosted compiler disallows loops, recursion, async code and network calls. Use array methods for iteration.
 
-`layers functions typegen` generates `generated.d.ts` from the selected fields and output schema. The offline sample schema covers common fields. Download the store schema for metafields, analytics and additional product fields. A missing product value can be null. A one-field output is a scalar. Multiple fields return an object.
+`layers functions typegen` generates `generated.d.ts` from the selected fields and output schema. The offline sample schema covers common fields. Download the store schema for metafields, analytics and additional product fields. A missing product value can be null. A single scalar field returns the scalar itself. Return arrays directly. Wrap a single object field under its field name. Multiple fields return an object keyed by field name.
 
 `check` regenerates types, runs strict TypeScript checks, bundles imports and compares parsed fixture output. Add pairs of `NAME.input.json` and `NAME.expected.json` under `fixtures/`. For batch tests use `NAME.batch.input.json` and `NAME.batch.expected.json` with arrays.
 
@@ -84,7 +86,7 @@ layers functions release --code title --version "$VERSION"
 
 Deploy stages one immutable version and returns its ID. Preview runs the hosted version on store products. Local JavaScript tests can differ from hosted execution. Review server diagnostics, timing and input/output sizes before promotion. The source budget is 64 KiB and the hosted artifact budget is 8 MiB. Local checks use a 4 MiB input budget, a 64 KiB output budget and a two-second timeout. The runtime does not expose instruction counts.
 
-The first release command prints the proposed diff and exits without publishing. Confirm with the current ID from version history, or `none` for the first release. Releasing changes live product computation. A stale current ID stops the update.
+The first release command prints the proposed diff and exits with a nonzero status without publishing. Confirm with the current ID from version history, or `none` for the first release. Releasing changes live product computation. A stale current ID stops the update.
 
 ```sh
 layers functions release --code title --version "$VERSION" --expected-current "$CURRENT" --yes

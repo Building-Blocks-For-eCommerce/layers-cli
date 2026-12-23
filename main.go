@@ -232,6 +232,7 @@ func root() *cobra.Command {
 		}
 		parent.AddCommand(cmd)
 	}
+	addDocumentation(r, f, o)
 	return r
 }
 
