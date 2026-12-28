@@ -17,6 +17,14 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run typecheck
 npm run example
 npm test
+layers version
+layers doctor
+compiler=node_modules/typescript/lib/_tsc.js
+mv "$compiler" "$compiler.saved"
+echo 'throw Error("corrupted")' > "$compiler"
+if layers doctor 2>doctor.err; then exit 1; fi
+grep -F "npm ci --ignore-scripts" doctor.err
+mv "$compiler.saved" "$compiler"
 layers doctor
 layers functions check
 layers functions build
