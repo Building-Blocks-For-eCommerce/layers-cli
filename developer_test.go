@@ -73,7 +73,7 @@ func TestRunnerLimits(t *testing.T) {
 	for _, tc := range []struct{ name, source, input string }{
 		{"output", "function main(){return 'x'.repeat(65537)}", "{}"},
 		{"input", "function main(){return 1}", strings.Repeat(" ", 4<<20) + "{}"},
-		{"invalid output", "function main(){return false}", "{}"},
+		{"invalid output", "function main(){return []}", "{}"},
 		{"throws", "function main(){throw Error('bad')}", "{}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

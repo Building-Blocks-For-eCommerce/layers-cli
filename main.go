@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -344,6 +345,41 @@ func (p project) recordingStamp() string {
 	return stamp.String()
 }
 
+func (p project) watchStamps(dependencies []string) (string, string) {
+	var src, fx strings.Builder
+	fx.WriteString(p.recordingStamp())
+	_ = filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "node_modules" || d.Name() == ".git" || d.Name() == ".layers" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() == "generated.d.ts" {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			target := &src
+			if strings.Contains(path, "fixtures/") || strings.HasSuffix(path, "input.json") || strings.HasSuffix(path, "expected.json") {
+				target = &fx
+			}
+			fmt.Fprint(target, path, info.ModTime(), info.Size())
+		}
+		return nil
+	})
+
+	// A resolved module can live outside the tree or inside node_modules.
+	// Hash actual inputs so same-size edits with preserved mtimes count.
+	for _, path := range dependencies {
+		data, err := os.ReadFile(path)
+		fmt.Fprint(&src, path, err, sha256.Sum256(data))
+	}
+	return src.String(), fx.String()
+}
+
 func (p project) watch(ctx context.Context) error {
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
@@ -351,35 +387,17 @@ func (p project) watch(ctx context.Context) error {
 	var b bundle
 	var buildErr error
 	for {
-		var src, fx strings.Builder
-		fx.WriteString(p.recordingStamp())
-		_ = filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if d.Name() == "node_modules" || d.Name() == ".git" || d.Name() == ".layers" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if d.Name() == "generated.d.ts" {
-				return nil
-			}
-			if info, err := d.Info(); err == nil {
-				target := &src
-				if strings.Contains(path, "fixtures/") || strings.HasSuffix(path, "input.json") || strings.HasSuffix(path, "expected.json") {
-					target = &fx
-				}
-				fmt.Fprint(target, path, info.ModTime(), info.Size())
-			}
-			return nil
-		})
-		if source != src.String() || fixtures != fx.String() {
-			changed := source != src.String()
-			source, fixtures = src.String(), fx.String()
+		src, fx := p.watchStamps(b.dependencies)
+		if source != src || fixtures != fx {
+			changed := source != src
+			source, fixtures = src, fx
 			if changed {
+				previous := b.dependencies
 				b, buildErr = p.build()
+				if buildErr != nil {
+					b.dependencies = previous
+				}
+				source, fixtures = p.watchStamps(b.dependencies)
 			}
 			err := buildErr
 			if err == nil {
