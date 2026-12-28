@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,12 +28,13 @@ type field struct {
 }
 
 type bundle struct {
-	localScript string  // Only for evaluating pulled modules. Never uploaded or diffed.
-	Type        string  `json:"type"`
-	Source      string  `json:"source_code"`
-	Query       string  `json:"input_query"`
-	Schema      []field `json:"output_schema"`
-	Commit      string  `json:"git_sha,omitempty"`
+	dependencies []string // Only for dev watch. Never serialized.
+	localScript  string   // Only for evaluating pulled modules. Never uploaded or diffed.
+	Type         string   `json:"type"`
+	Source       string   `json:"source_code"`
+	Query        string   `json:"input_query"`
+	Schema       []field  `json:"output_schema"`
+	Commit       string   `json:"git_sha,omitempty"`
 }
 
 var exports = regexp.MustCompile("(?s)\\nexport \\{\\s*main,?\\s*\\};\\s*$")
@@ -68,25 +71,19 @@ func (p project) build() (bundle, error) {
 			return b, errors.New("expected a top-level function main(input)")
 		}
 		b.localScript = js[:end]
-		program, err := parser.ParseFile(nil, "function.js", b.localScript, 0)
-		if err != nil {
-			return b, err
-		}
-		found := false
-		for _, stmt := range program.Body {
-			if fn, ok := stmt.(*ast.FunctionDeclaration); ok && fn.Function.Name != nil && fn.Function.Name.Name.String() == "main" {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return b, errors.New("expected a top-level function main(input)")
-		}
 	} else {
-		result := api.Build(api.BuildOptions{EntryPoints: []string{entry}, Bundle: true, Write: false, Format: api.FormatESModule, Platform: api.PlatformNeutral, Target: api.ES2020, Charset: api.CharsetUTF8, LegalComments: api.LegalCommentsNone, TreeShaking: api.TreeShakingTrue})
+		result := api.Build(api.BuildOptions{EntryPoints: []string{entry}, Bundle: true, Metafile: true, Write: false, Format: api.FormatESModule, Platform: api.PlatformNeutral, Target: api.ES2020, Charset: api.CharsetUTF8, LegalComments: api.LegalCommentsNone, TreeShaking: api.TreeShakingTrue})
 		if len(result.Errors) > 0 {
 			return b, errors.New(strings.Join(api.FormatMessages(result.Errors, api.FormatMessagesOptions{Kind: api.ErrorMessage}), "\n"))
 		}
+		var graph struct{ Inputs map[string]json.RawMessage }
+		if err := json.Unmarshal([]byte(result.Metafile), &graph); err != nil {
+			return b, err
+		}
+		for path := range graph.Inputs {
+			b.dependencies = append(b.dependencies, path)
+		}
+		sort.Strings(b.dependencies)
 		source := string(result.OutputFiles[0].Contents)
 		if !exports.MatchString(source) || !strings.Contains(source, "function main(") {
 			return b, errors.New("export exactly one named function main(input)")
@@ -95,6 +92,9 @@ func (p project) build() (bundle, error) {
 	}
 	if len(b.Source) > 65536 {
 		return b, errors.New("bundled source exceeds 64 KiB")
+	}
+	if err := validateEntry(b.script()); err != nil {
+		return b, err
 	}
 	query, err := os.ReadFile(filepath.Join(p.dir, "input.graphql"))
 	if err != nil && !(p.flat && os.IsNotExist(err)) {
@@ -132,6 +132,81 @@ func (p project) build() (bundle, error) {
 	return b, nil
 }
 
+func (b bundle) script() string {
+	if b.localScript != "" {
+		return b.localScript
+	}
+	return b.Source
+}
+
+func validateEntry(script string) error {
+	program, err := parser.ParseFile(nil, "function.js", script, 0)
+	if err != nil {
+		return err
+	}
+	for _, stmt := range program.Body {
+		fn, ok := stmt.(*ast.FunctionDeclaration)
+		if !ok || fn.Function.Name == nil || fn.Function.Name.Name.String() != "main" {
+			continue
+		}
+		if fn.Function.Async || fn.Function.Generator {
+			return errors.New("main must be a synchronous function")
+		}
+		return nil
+	}
+	return errors.New("expected a top-level function main(input)")
+}
+
+// Match hosted scalar coercion without accepting JS-specific literals
+// such as hex strings, Infinity, or truthy strings for booleans.
+var decimal = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
+
+func coerceField(f field, x any) (any, bool) {
+	switch v := x.(type) {
+	case nil:
+		return nil, f.Nullable == nil || *f.Nullable
+	case string:
+		if f.Type == "number" {
+			s := strings.Trim(v, " \r\n\t\v\f")
+			if decimal.MatchString(s) {
+				n, err := strconv.ParseFloat(s, 64)
+				if err == nil {
+					return n, true
+				}
+			}
+		}
+		return v, f.Type == "string"
+	case bool:
+		if f.Type == "string" {
+			if v {
+				return "1", true
+			}
+			return "", true
+		}
+		return v, f.Type == "boolean"
+	case float64:
+		if f.Type == "string" {
+			if v == float64(int64(v)) && v < 1<<63 {
+				return strconv.FormatInt(int64(v), 10), true
+			}
+			raw := strconv.FormatFloat(v, 'G', 14, 64)
+			if mantissa, exponent, ok := strings.Cut(raw, "E"); ok {
+				if !strings.Contains(mantissa, ".") {
+					mantissa += ".0"
+				}
+				raw = mantissa + "E" + strings.Replace(exponent, "-0", "-", 1)
+			}
+			return raw, true
+		}
+		return v, f.Type == "number"
+	case []any:
+		return v, f.Type == "array" || f.Type == "object"
+	case map[string]any:
+		return v, f.Type == "object"
+	}
+	return x, false
+}
+
 func (b bundle) validate(v any) (any, error) {
 	if len(b.Schema) == 0 {
 		return v, nil
@@ -146,21 +221,7 @@ func (b bundle) validate(v any) (any, error) {
 		if !isObj {
 			x = v
 		}
-		valid := false
-		switch x.(type) {
-		case nil:
-			valid = f.Nullable == nil || *f.Nullable
-		case string:
-			valid = f.Type == "string"
-		case float64:
-			valid = f.Type == "number"
-		case bool:
-			valid = f.Type == "boolean"
-		case []any:
-			valid = f.Type == "array"
-		case map[string]any:
-			valid = f.Type == "object"
-		}
+		x, valid := coerceField(f, x)
 		if !valid {
 			return nil, fmt.Errorf("%s expected %s, got %T", f.Name, f.Type, x)
 		}
@@ -189,15 +250,16 @@ func (b bundle) run(input []byte, batch bool) (any, error) {
 	if err := vm.Set("__fixtureJSON", string(input)); err != nil {
 		return nil, err
 	}
-	expression := "main(JSON.parse(__fixtureJSON))"
+	// The hosted batch wrapper serializes each result before the next call.
+	// A reused object may change on the next iteration.
+	expression := "JSON.stringify(main(JSON.parse(__fixtureJSON)))"
 	if batch {
-		expression = "JSON.parse(__fixtureJSON).map(item => main(item))"
+		if bytes.TrimSpace(input)[0] != '[' {
+			return nil, errors.New("batch input must be a JSON array")
+		}
+		expression = `"[" + JSON.parse(__fixtureJSON).map(item => JSON.stringify(main(item)) ?? "null").join(",") + "]"`
 	}
-	script := b.Source
-	if b.localScript != "" {
-		script = b.localScript
-	}
-	value, err := vm.RunString(script + "\nJSON.stringify(" + expression + ")")
+	value, err := vm.RunString(b.script() + "\n;" + expression)
 	if err != nil {
 		return nil, err
 	}

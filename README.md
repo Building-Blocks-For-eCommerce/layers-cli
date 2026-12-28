@@ -26,6 +26,8 @@ export PATH="$PWD:$PATH"
 
 ## Run your first Function
 
+See the [source bundle and fixture contract](docs/source-bundle.md) for local and hosted execution details.
+
 ```sh
 layers init my-functions
 cd my-functions
