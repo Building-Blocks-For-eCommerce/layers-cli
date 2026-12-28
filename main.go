@@ -101,15 +101,10 @@ func root() *cobra.Command {
 				}
 				result[tool] = strings.TrimSpace(string(out))
 			}
-			data, err := os.ReadFile("node_modules/typescript/package.json")
-			if err != nil {
-				return errors.New("run npm ci --ignore-scripts in your project")
+			if err := checkCompiler("."); err != nil {
+				return err
 			}
-			var ts struct{ Version string }
-			if json.Unmarshal(data, &ts) != nil || ts.Version != "5.9.3" {
-				return errors.New("install the pinned TypeScript 5.9.3")
-			}
-			result["typescript"] = ts.Version
+			result["typescript"] = typescriptVersion
 			if o.human() {
 				fmt.Printf("Layers %s  %s\nNode %s  npm %s  TypeScript %s  %s\n", version, result["platform"], result["node"], result["npm"], result["typescript"], result["git"])
 				return nil
